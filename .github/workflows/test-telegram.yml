@@ -1,0 +1,59 @@
+
+name: Test Telegram Notification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-telegram:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Send Telegram test message
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          node <<'EOF'
+          async function main() {
+            const token = process.env.TELEGRAM_BOT_TOKEN;
+            const chatId = process.env.TELEGRAM_CHAT_ID;
+
+            if (!token || !chatId) {
+              console.error('Telegram secrets are missing');
+              process.exit(1);
+            }
+
+            const response = await fetch(
+              `https://api.telegram.org/bot${token}/sendMessage`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                  chat_id: chatId,
+                  text: '✅ Hot Wheels Tracker\n\nTelegram connection successful!\nGitHub Actions is working.'
+                })
+              }
+            );
+
+            const result = await response.json();
+
+            if (!response.ok || !result.ok) {
+              console.error('Telegram test failed. Error code:', result.error_code || response.status);
+              process.exit(1);
+            }
+
+            console.log('Telegram notification sent successfully');
+          }
+
+          main().catch(() => {
+            console.error('Telegram connection failed');
+            process.exit(1);
+          });
+          EOF
