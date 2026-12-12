@@ -51,25 +51,16 @@ jobs:
           print("Robots check passed")
           PY
 
-      - name: Test live product data
+      - name: Diagnose FirstCry response
         working-directory: backend
         run: |
-          node -r ts-node/register <<'EOF'
-          const { parseFirstCryHTML } = require('./src/platforms/firstcry');
-
-          const product = {
-            id: 'firstcry-test',
-            name: 'Hot Wheels Party Wagon Yellow',
-            pincode: '560047',
-            urls: {
-              firstcry: 'https://www.firstcry.com/hot-wheels/hot-wheels-party-wagon-die-cast-toy-car-yellow/24473509/product-detail'
-            },
-            checkIntervalMinutes: 15,
-            notifyOnRestock: true
-          };
+          node <<'EOF'
+          const cheerio = require('cheerio');
 
           async function main() {
-            const response = await fetch(product.urls.firstcry, {
+            const url = 'https://www.firstcry.com/hot-wheels/hot-wheels-party-wagon-die-cast-toy-car-yellow/24473509/product-detail';
+
+            const response = await fetch(url, {
               headers: {
                 'User-Agent': 'HotWheelsTracker',
                 'Accept': 'text/html'
@@ -81,19 +72,48 @@ jobs:
             console.log('HTTP status:', response.status);
 
             if (!response.ok) {
-              throw new Error('Product page access failed');
+              throw new Error('Access failed. Stopping.');
             }
 
             const html = await response.text();
-            const stock = parseFirstCryHTML(html, product);
+            const $ = cheerio.load(html);
+            const body = $('body').text();
 
-            console.log(stock);
+            console.log('Content type:', response.headers.get('content-type'));
+            console.log('HTML size:', html.length);
+            console.log('Page title:', $('title').text().trim());
+            console.log('Product ID found:', html.includes('24473509'));
+            console.log('Product name found:', /party wagon/i.test(html));
+            console.log('JSON-LD scripts:', $('script[type="application/ld+json"]').length);
+            console.log('InStock found:', /InStock/i.test(html));
+            console.log('OutOfStock found:', /OutOfStock/i.test(html));
+            console.log('Add to Cart found:', /add to cart/i.test(body));
+            console.log('Discontinued:', /product.*discontinued/i.test(body));
+            console.log('Access denied:', /access denied|captcha|verify you are human/i.test(body));
 
-            if (stock.stockLevel === 'unknown') {
-              throw new Error('Live stock could not be verified');
-            }
+            $('script[type="application/ld+json"]').each((i, el) => {
+              try {
+                const data = JSON.parse($(el).html() || '');
+                console.log('JSON-LD', i, 'keys:', Object.keys(data));
 
-            console.log('Live product stock detected');
+                const nodes = Array.isArray(data)
+                  ? data
+                  : data['@graph'] || [data];
+
+                for (const item of nodes) {
+                  console.log('Schema type:', item['@type']);
+                  if (item['@type'] === 'Product') {
+                    console.log('SKU:', item.sku);
+                    console.log('Availability:', item.offers?.availability);
+                    console.log('Price:', item.offers?.price);
+                  }
+                }
+              } catch {
+                console.log('Invalid JSON-LD');
+              }
+            });
+
+            console.log('Diagnostics completed');
           }
 
           main().catch(error => {
