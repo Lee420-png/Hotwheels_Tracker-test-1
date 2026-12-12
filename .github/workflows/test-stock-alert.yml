@@ -1,0 +1,105 @@
+
+name: Test FirstCry Stock Alert
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-stock-alert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test stock and send notification
+        working-directory: backend
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          node <<'EOF'
+          const { readStock } = require('./scripts/check-firstcry-snapshot.cjs');
+
+          async function main() {
+            const url = 'https://www.firstcry.com/hot-wheels/hot-wheels-party-wagon-die-cast-toy-car-yellow/24473509/product-detail';
+
+            const sample = {
+              '@graph': [{
+                '@type': 'Product',
+                sku: '24473509',
+                name: 'Hot Wheels Party Wagon Yellow',
+                offers: {
+                  price: '164.68',
+                  priceCurrency: 'INR',
+                  availability: 'https://schema.org/InStock'
+                }
+              }]
+            };
+
+            const html = '<script type="application/ld+json">' +
+              JSON.stringify(sample) + '</script>';
+
+            const stock = readStock(html, '24473509');
+
+            console.log(stock);
+
+            if (stock.stockLevel !== 'in_stock') {
+              throw new Error('Stock detection test failed');
+            }
+
+            const token = process.env.TELEGRAM_BOT_TOKEN;
+            const chatId = process.env.TELEGRAM_CHAT_ID;
+
+            if (!token || !chatId) {
+              throw new Error('Missing Telegram secrets');
+            }
+
+            const message = [
+              '🧪 TEST STOCK ALERT',
+              '',
+              '🚗 ' + stock.name,
+              '🟢 Status: In Stock (saved sample)',
+              '💰 Price: ₹' + stock.price,
+              '🏪 Platform: FirstCry',
+              '',
+              url
+            ].join('\n');
+
+            const response = await fetch(
+              `https://api.telegram.org/bot${token}/sendMessage`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                  chat_id: chatId,
+                  text: message
+                })
+              }
+            );
+
+            const result = await response.json();
+
+            if (!response.ok || !result.ok) {
+              throw new Error('Telegram delivery failed');
+            }
+
+            console.log('Stock alert sent successfully');
+          }
+
+          main().catch(() => {
+            console.error('Stock alert test failed');
+            process.exit(1);
+          });
+          EOF
