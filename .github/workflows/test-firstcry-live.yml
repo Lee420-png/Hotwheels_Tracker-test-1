@@ -1,0 +1,103 @@
+
+name: Test FirstCry Live Access
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Check access rules
+        run: |
+          python3 <<'PY'
+          import urllib.robotparser
+          import urllib.request
+
+          url = "https://www.firstcry.com/hot-wheels/hot-wheels-party-wagon-die-cast-toy-car-yellow/24473509/product-detail"
+
+          request = urllib.request.Request(
+              "https://www.firstcry.com/robots.txt",
+              headers={"User-Agent": "HotWheelsTracker"}
+          )
+
+          with urllib.request.urlopen(request, timeout=15) as response:
+              rules = response.read().decode("utf-8")
+
+          if not rules.strip():
+              raise SystemExit("Robots rules unavailable")
+
+          robots = urllib.robotparser.RobotFileParser()
+          robots.parse(rules.splitlines())
+
+          if not robots.can_fetch("HotWheelsTracker", url):
+              raise SystemExit("Automated access not permitted")
+
+          print("Robots check passed")
+          PY
+
+      - name: Test live product data
+        working-directory: backend
+        run: |
+          node -r ts-node/register <<'EOF'
+          const { parseFirstCryHTML } = require('./src/platforms/firstcry');
+
+          const product = {
+            id: 'firstcry-test',
+            name: 'Hot Wheels Party Wagon Yellow',
+            pincode: '560047',
+            urls: {
+              firstcry: 'https://www.firstcry.com/hot-wheels/hot-wheels-party-wagon-die-cast-toy-car-yellow/24473509/product-detail'
+            },
+            checkIntervalMinutes: 15,
+            notifyOnRestock: true
+          };
+
+          async function main() {
+            const response = await fetch(product.urls.firstcry, {
+              headers: {
+                'User-Agent': 'HotWheelsTracker',
+                'Accept': 'text/html'
+              },
+              redirect: 'error',
+              signal: AbortSignal.timeout(15000)
+            });
+
+            console.log('HTTP status:', response.status);
+
+            if (!response.ok) {
+              throw new Error('Product page access failed');
+            }
+
+            const html = await response.text();
+            const stock = parseFirstCryHTML(html, product);
+
+            console.log(stock);
+
+            if (stock.stockLevel === 'unknown') {
+              throw new Error('Live stock could not be verified');
+            }
+
+            console.log('Live product stock detected');
+          }
+
+          main().catch(error => {
+            console.error(error.message);
+            process.exit(1);
+          });
+          EOF
