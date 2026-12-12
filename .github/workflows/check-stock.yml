@@ -63,3 +63,7 @@ jobs:
       - name: Validate configuration
         working-directory: backend
         run: node -e "JSON.parse(require('fs').readFileSync('storage/config.json', 'utf8')); console.log('Configuration is valid')"
+
+      - name: Test FirstCry offline parser
+        working-directory: backend
+        run: node scripts/check-firstcry-snapshot.cjs --self-test
